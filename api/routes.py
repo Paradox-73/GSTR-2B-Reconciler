@@ -18,7 +18,9 @@ from fastapi import (
 )
 from fastapi.responses import Response
 from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -384,20 +386,24 @@ def _side(i: InvoiceRow | None) -> list:
 
 def _append(sheet, values: list) -> None:
     """Every row goes in through here: names and invoice numbers are user text."""
-    # openpyxl refuses control characters, so strip them before the row goes in
-    sheet.append([ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for v in values])
-    for cell in sheet[sheet.max_row]:
+    row = []
+    for v in values:
+        # openpyxl refuses control characters, so strip them before the cell is made
+        cell = WriteOnlyCell(sheet, ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v)
         if cell.data_type == "f":  # text like "=HYPERLINK(...)" must stay text
             cell.data_type = "s"
+        row.append(cell)
+    sheet.append(row)
 
 
 @router.get("/runs/{run_id}/export")
 def export(run_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     run = own_run(run_id, user, db)
     client = db.get(Client, run.client_id)
-    wb = Workbook()
-    summary = wb.active
-    summary.title = "Summary"
+    # Write-only: rows stream out as they're added. The normal mode rescanned the whole sheet
+    # on every row and a 20k-invoice run took 389s (#94).
+    wb = Workbook(write_only=True)
+    summary = wb.create_sheet("Summary")
     _append(summary, ["Client", client.name])
     _append(summary, ["GSTIN", client.gstin])
     _append(summary, ["Period", run.period])
@@ -407,15 +413,17 @@ def export(run_id: uuid.UUID, user: User = Depends(current_user), db: Session = 
     for cat, n in sorted(((run.summary or {}).get("counts") or {}).items()):
         _append(summary, [cat, n])
     sheet = wb.create_sheet("Results")
+    sheet.freeze_panes = "A2"  # write-only: must be set before the first row
     sheet.append(EXPORT_COLUMNS)
+    rows = 1
     for m in _run_results(run, db):
         last = m.decisions[-1].decision if m.decisions else None
         itc = m.gstr2b.itc_available if m.gstr2b else None
         values = [m.category, ", ".join(m.reason_codes), m.score, last,
                   *_side(m.books), *_side(m.gstr2b), itc]
         _append(sheet, values)
-    sheet.auto_filter.ref = sheet.dimensions
-    sheet.freeze_panes = "A2"
+        rows += 1
+    sheet.auto_filter.ref = f"A1:{get_column_letter(len(EXPORT_COLUMNS))}{rows}"
     buf = io.BytesIO()
     wb.save(buf)
     logs.log("export", run_id=str(run.id))
