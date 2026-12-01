@@ -48,3 +48,16 @@ requests), `run_id` (reconciliation runs), plus event-specific fields such as `d
 
 API under `/api/v1`. The frontend calls relative `/api/v1/...`, so whatever sits in front (nginx in
 compose, Ingress in K8s) must route `/api` to the api service and `/` to the frontend.
+
+## Metrics
+
+Prometheus text format. The api serves `GET /metrics` (not under `/api`, so the ingress doesn't
+expose it); the worker serves `:9100` (`METRICS_PORT`).
+
+| metric | from | what |
+|---|---|---|
+| `http_requests_total{method,route,status}`, `http_request_duration_seconds{route}` | api | `route` is the template, never the raw path |
+| `reconcile_runs_total{status}`, `reconcile_run_seconds`, `reconcile_invoices_total{category}` | worker | one per finished run |
+| `reconcile_queue_wait_seconds` | worker | click "run" -> a worker starts it |
+| `reconcile_queue_depth` | api | runs waiting in Redis, read on scrape; absent when Redis is down. Every api replica reports the same value, so query it with `max()` |
+| `app_info{version}`, `model_version_info{version}` | both | git sha of the image, model scoring right now |
