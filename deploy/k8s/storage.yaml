@@ -1,5 +1,5 @@
-# ReadWriteOnce is enough on single-node minikube: api and worker pods share the node.
-# A multi-node cluster needs ReadWriteMany here.
+# Only the api mounts this (#98). ReadWriteOnce is enough on single-node minikube; past one node
+# the api replicas need ReadWriteMany, or better, object storage instead of a volume.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
