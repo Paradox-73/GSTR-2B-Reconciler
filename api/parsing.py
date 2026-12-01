@@ -7,6 +7,7 @@ Results come back as plain tuples because exceptions like HTTPException don't cr
 import io
 import json
 import multiprocessing
+import threading
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -19,12 +20,22 @@ from matcher.parsers import ParseError, parse_books, parse_gstr2b, unreconciled_
 
 MAX_ROWS = 50_000
 MAX_XLSX_UNZIPPED = 100 * 1024 * 1024
-TIMEOUT_SECONDS = 120
+TIMEOUT_SECONDS = 120  # for one file's parse, not counting the wait for a free parser
+WAIT_SECONDS = 60  # longer than that for a free parser -> 503, try again (#102)
 # Anything pandas/openpyxl/json raise on a malformed file is the user's file, not our bug
 UNREADABLE = (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError,
               zipfile.BadZipFile, UnicodeDecodeError, pd.errors.ParserError)
 
 _pool: ProcessPoolExecutor | None = None
+# One slot per child process. A request waits here *before* its timeout starts, and only the
+# holder touches _pool, so resetting a broken pool can't race another request (#102).
+# Raising PARSERS means more memory per pod, and the reset below would then need its own lock.
+PARSERS = 1
+_slots = threading.BoundedSemaphore(PARSERS)
+
+
+class ParserBusy(Exception):
+    """Every parser was busy for WAIT_SECONDS. The file is fine; the pod is just full."""
 
 
 def parse(kind: str, data: bytes, suffix: str, client_gstin: str, mapping: dict | None,
@@ -50,12 +61,23 @@ def parse(kind: str, data: bytes, suffix: str, client_gstin: str, mapping: dict 
 
 
 def parse_in_child(*args):
-    """parse() in the pool. Raises TimeoutError or RuntimeError if the child dies or hangs."""
+    """parse() in the pool. Raises ParserBusy if no parser frees up in time, RuntimeError if the
+    child dies or hangs on this file."""
+    if not _slots.acquire(timeout=WAIT_SECONDS):
+        raise ParserBusy()
+    try:
+        return _run_in_pool(args)
+    finally:
+        _slots.release()
+
+
+def _run_in_pool(args):
     global _pool
     if _pool is None:
         # spawn, not fork: the api already runs threads, and forking a threaded process can
         # deadlock the child (the rq worker did exactly that). One child keeps pod memory small.
-        _pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+        _pool = ProcessPoolExecutor(max_workers=PARSERS,
+                                    mp_context=multiprocessing.get_context("spawn"))
     future = _pool.submit(parse, *args)
     try:
         return future.result(timeout=TIMEOUT_SECONDS)
