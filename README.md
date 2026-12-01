@@ -14,7 +14,7 @@ CSE 816 (Software Production Engineering) final project. Full design: [DESIGN.md
 | `trainer/` | retraining from review decisions, quality gate, MLflow publishing |
 | `config/` | tolerances, thresholds, model quality gate |
 | `tests/` | unit tests and the golden set |
-| `docs/` | research notes, runtime contract (ports, env vars, images) |
+| `docs/` | research notes, runtime contract (ports, env vars, images), system design notes (`docs/system-design.md`: sync/async, SQL vs NoSQL, caching, scaling, queue, cloud) |
 | `deploy/` | docker compose, ELK config and dashboards |
 | `scripts/` | smoke test |
 
