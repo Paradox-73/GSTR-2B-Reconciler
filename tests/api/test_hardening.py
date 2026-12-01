@@ -178,3 +178,22 @@ def test_unreconciled_2b_sections_reported(client, auth):
     assert r.json()["unreconciled"] == {"b2ba": 2, "cdnr": 1}
     (listed,) = client.get(f"{V1}/clients/{cid}/uploads", headers=auth).json()
     assert listed["unreconciled"] == {"b2ba": 2, "cdnr": 1}
+
+
+def test_busy_parser_is_503_not_unreadable(client, auth, cid, monkeypatch):
+    """#102: when every parser on the pod is taken, the CA must hear "busy", not "bad file"."""
+    from api import parsing
+
+    monkeypatch.setattr(parsing, "WAIT_SECONDS", 0.1)
+    assert parsing._slots.acquire(timeout=5)  # another upload is being read
+    try:
+        r = upload(client, auth, cid, "books", "b.csv",
+                   (HEADER + f"{SUPPLIER},Acme,1,01-04-2025,100,0,9,9\n").encode())
+    finally:
+        parsing._slots.release()
+    assert r.status_code == 503 and r.headers["retry-after"] == "30"
+    assert "try again" in r.json()["detail"]
+    # and once the parser is free the same file goes through
+    r = upload(client, auth, cid, "books", "b.csv",
+               (HEADER + f"{SUPPLIER},Acme,1,01-04-2025,100,0,9,9\n").encode())
+    assert r.status_code == 201, r.text
