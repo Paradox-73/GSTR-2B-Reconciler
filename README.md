@@ -201,7 +201,7 @@ pytest
 
 One `ansible-playbook deploy/ansible/site.yml` brings a fresh Ubuntu 24.04 machine from bare to running: roles `common`, `docker`, `k8s_cluster` (minikube), `vault`, `elk`, `monitoring`, `app_deploy`. Every role is idempotent — a second run reports `changed=0`.
 
-- **Kubernetes:** `deploy/k8s/` (kustomize base) + `deploy/k8s-vault/` (Vault overlay). Rolling updates with `maxUnavailable: 0`, readiness probes, `preStop` drain, HPA on api/worker/frontend.
+- **Kubernetes:** `deploy/k8s/` (kustomize base) + `deploy/k8s-vault/` (Vault overlay). Rolling updates with `maxUnavailable: 0`, readiness probes, `preStop` drain, HPA on api and worker (frontend runs a fixed 2 replicas).
 - **Jenkins-as-code:** `deploy/jenkins/` — image + Configuration-as-Code, so one `docker compose up` gives a working Jenkins with the job and credentials already set.
 - **Load tests:** `tests/load/` (k6) — zero-downtime rollout and HPA spike.
 

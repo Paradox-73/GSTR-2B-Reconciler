@@ -143,7 +143,7 @@ Both of us wrote application code and DevOps code, and the Git trail shows it: 4
 | Configuration management: Ansible playbooks | `deploy/ansible/site.yml` on a fresh Ubuntu 24.04 machine, idempotent on rerun (two PLAY RECAPs) | Issue #18 |
 | Modular design: roles in Ansible | Seven roles: `common`, `docker`, `k8s_cluster`, `vault`, `elk`, `monitoring`, `app_deploy` | `deploy/ansible/roles/` |
 | Orchestration and scaling: Kubernetes | `deploy/k8s` (kustomize): namespace, config, secrets, Postgres, Redis, MLflow, api, worker, trainer CronJob, frontend, ingress | Issues #16, #17 |
-| High availability and scalability: HPA | `deploy/k8s/hpa.yaml` on api, worker and frontend; measured 1 -> 5 worker pods under a k6 spike | Section 6, issue #24 |
+| High availability and scalability: HPA | `deploy/k8s/hpa.yaml` on the worker (1-5 pods at 60% CPU) and api (2-4 at 70%); measured 1 -> 5 worker pods under a k6 spike | Section 6, issue #24 |
 | Live patching: changes visible with no downtime | Rolling update with readiness gates and a `preStop` delay; 7,203 requests through a restart of api and frontend, 0 failed | Section 6 |
 | Monitoring and logging: ELK + Kibana dashboards | Filebeat -> Logstash -> Elasticsearch -> Kibana; four dashboards built by `deploy/elk/build_dashboards.py` and imported by the `elk` role | Section 4, issues #20, #25 |
 | Secure storage: Vault | KV secrets injected into pods (Kubernetes auth, one policy per service), uploads encrypted with the Transit engine, Jenkins' Docker Hub token behind an AppRole | Section 5, issues #19, #83 |
