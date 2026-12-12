@@ -1,0 +1,48 @@
+{% set export = lookup('ansible.builtin.file', elk_config_dir ~ '/kibana-export.ndjson') %}
+# Same import as the compose kibana-setup one-shot. The Job name carries the export's hash: a rerun
+# with the same dashboards changes nothing, a new export gets a new Job (a Job's spec can't be edited).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: "kibana-setup-{{ (export | hash('sha256'))[:10] }}"
+  namespace: "{{ elk_namespace }}"
+  labels:
+    app.kubernetes.io/name: kibana-setup
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kibana-setup
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: import
+          image: curlimages/curl:8.11.1
+          args: ["-fsS", "-X", "POST", "http://kibana:5601/api/saved_objects/_import?overwrite=true",
+                 "-H", "kbn-xsrf: true", "--form", "file=@/export/export.ndjson"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: export
+              mountPath: /export
+              readOnly: true
+      volumes:
+        - name: export
+          configMap:
+            name: kibana-dashboards

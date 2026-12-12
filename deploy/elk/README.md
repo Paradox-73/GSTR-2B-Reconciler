@@ -16,14 +16,10 @@ Kibana on http://localhost:5601, dashboards are imported by the `kibana-setup` o
 
 ## Kubernetes
 
-`roles/elk` deploys the same `logstash.conf`; `filebeat.yml` is the DaemonSet version. Import the
-dashboards once Kibana is up:
-
-```bash
-kubectl -n logging port-forward svc/kibana 5601:5601 &
-curl -X POST "localhost:5601/api/saved_objects/_import?overwrite=true" \
-  -H "kbn-xsrf: true" --form file=@deploy/elk/kibana-export.ndjson
-```
+`roles/elk` deploys the same `logstash.conf`; `filebeat.yml` is the DaemonSet version. The role
+also imports the dashboards: `kibana-export.ndjson` goes into a ConfigMap and a `kibana-setup-<hash>`
+Job posts it to Kibana, the same call as the compose one-shot. Open Kibana with
+`kubectl -n logging port-forward svc/kibana 5601:5601`.
 
 ## Changing dashboards
 

@@ -1,0 +1,10 @@
+{% set export = lookup('ansible.builtin.file', elk_config_dir ~ '/kibana-export.ndjson') %}
+# Kibana saved objects (4 dashboards) from deploy/elk/kibana-export.ndjson, imported by kibana-setup.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kibana-dashboards
+  namespace: "{{ elk_namespace }}"
+data:
+  export.ndjson: |
+    {{ export | indent(4) }}

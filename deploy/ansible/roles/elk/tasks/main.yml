@@ -19,3 +19,14 @@
     - logstash.yaml.j2
     - kibana.yaml.j2
     - filebeat.yaml.j2
+    - kibana-dashboards.yaml.j2
+
+- name: Import the Kibana dashboards
+  kubernetes.core.k8s:
+    state: present
+    template: kibana-setup.yaml.j2
+    wait: true
+    wait_condition:
+      type: Complete
+      status: "True"
+    wait_timeout: 300

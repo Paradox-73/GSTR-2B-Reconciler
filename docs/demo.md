@@ -31,8 +31,8 @@ What the minikube runs on a Windows laptop (docker driver, minikube 1.39, k8s 1.
    engines, policies and the KV secrets in one go.
 3. Jenkins up: `docker compose -f deploy/jenkins/docker-compose.yml --profile tunnel up -d`,
    update the GitHub webhook to the new tunnel URL (`deploy/jenkins/README.md`).
-4. ELK is **not** applied yet on minikube (memory, see above). Kibana dashboards get imported
-   at part 8 (`deploy/elk/README.md`).
+4. ELK is **not** applied yet on minikube (memory, see above). The `elk` role brings it up and
+   imports the Kibana dashboards at part 8.
 5. Test data: `python -m datagen --seed 1 --invoices 300 --out demo-data --xlsx`
 6. Workers idle at 1 replica: `kubectl -n gstr2b get hpa worker` shows `REPLICAS 1`.
 7. Prometheus + Grafana up (small, ~200 MiB, so they stay on the whole demo):
@@ -90,8 +90,8 @@ Grafana's "Worker pods vs worker CPU" panel shows the same scale-up as a graph.
 ## 8. Kibana
 
 On minikube, bring ELK up only now: `ansible-playbook -i deploy/ansible/inventory/hosts.ini
-deploy/ansible/site.yml --tags elk`, then import the dashboards (`deploy/elk/README.md`). Give it
-~3 min for Elasticsearch to go ready.
+deploy/ansible/site.yml --tags elk`; the role imports the four dashboards itself. Give it
+~3 min for Elasticsearch to go ready, then `kubectl -n logging port-forward svc/kibana 5601:5601`.
 
 Operations, Reconciliation, Model (versions, decisions, gate history, swaps), Pipeline (deploys
 per build sha).
