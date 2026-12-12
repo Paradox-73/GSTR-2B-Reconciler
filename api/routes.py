@@ -161,6 +161,10 @@ def upload(client_id: uuid.UUID, kind: str = Form(pattern="^(gstr2b|books)$"),
 
     try:
         outcome = parsing.parse_in_child(kind, data, suffix, c.gstin, c.column_mapping, period)
+    except parsing.ParserBusy as e:  # the file is fine, this pod is just reading others
+        logs.log("upload_parser_busy", 30, kind=kind)
+        raise HTTPException(503, "busy reading other files, try again in a minute",
+                            headers={"Retry-After": "30"}) from e
     except RuntimeError as e:
         logs.log("upload_parse_crashed", 40, kind=kind)
         raise HTTPException(422, f"couldn't read this file as a {kind} file") from e
