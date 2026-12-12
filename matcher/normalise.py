@@ -25,7 +25,7 @@ def invoice_no(raw) -> str:
     """'INV/0042', 'inv-42' and 'INV 42/2025-26' all become 'INV42'."""
     s = _drop_fy(str(raw or "").upper())
     s = _NON_ALNUM.sub(" ", s)
-    s = _LEADING_ZEROS.sub("", s)
+    # s = _LEADING_ZEROS.sub("", s)
     return s.replace(" ", "")
 
 

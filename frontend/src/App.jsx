@@ -25,7 +25,7 @@ export default function App() {
       <header className="topbar">
         <Link to="/" className="brand">
           <span className="brand-mark" aria-hidden="true">2B</span>
-          GSTR-2B Reconciler
+          GSTR-2B Reconciler · for CA firms
         </Link>
         <div className="topbar-right">
           <span className="version" title="Build running in this browser">
