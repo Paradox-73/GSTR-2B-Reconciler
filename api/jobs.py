@@ -3,11 +3,11 @@ import logging
 import time
 import uuid
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import xgboost as xgb
 from fastapi import BackgroundTasks
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 
 from api import logs, metrics
 from api.db import SessionLocal, engine
@@ -77,16 +77,68 @@ def get_model():
     return models.get()
 
 
-def enqueue(run_id: uuid.UUID, background: BackgroundTasks) -> None:
-    url = get_settings().redis_url
-    if url:
-        from redis import Redis
-        from rq import Queue
+# The runs table is the record of what has to be done; Redis only carries it to a worker. Redis
+# has no volume (deploy/k8s/redis.yaml), so a queued job can vanish: requeue_lost_runs() resends
+# it, and the job id is the run id so "is it still in Redis" is one lookup (#96).
+REQUEUE_AFTER_MINUTES = 2  # leaves start_run time to push it itself
+_IN_FLIGHT = {"created", "queued", "started", "deferred", "scheduled", "rate_limited",
+              "ready_to_enqueue"}
 
-        Queue(QUEUE, connection=Redis.from_url(url)).enqueue(
-            run_reconciliation, str(run_id), job_timeout=600)
-    else:
+
+def _redis():
+    from redis import Redis
+
+    return Redis.from_url(get_settings().redis_url, socket_timeout=5)
+
+
+def push(run_id: str, conn=None) -> None:
+    from rq import Queue
+
+    Queue(QUEUE, connection=conn or _redis()).enqueue(
+        run_reconciliation, run_id, job_id=run_id, job_timeout=600)
+
+
+def job_in_flight(run_id: str, conn) -> bool:
+    """True while the run's job is waiting in Redis or running on a worker."""
+    from rq.exceptions import NoSuchJobError
+    from rq.job import Job
+
+    try:
+        status = Job.fetch(run_id, connection=conn).get_status()
+    except NoSuchJobError:
+        return False
+    return str(getattr(status, "value", status)) in _IN_FLIGHT
+
+
+def enqueue(run_id: uuid.UUID, background: BackgroundTasks) -> None:
+    if not get_settings().redis_url:
         background.add_task(run_reconciliation, str(run_id))
+        return
+    try:
+        push(str(run_id))
+    except Exception:  # Redis down: the run is saved as queued and the worker's sweep sends it
+        logs.log("run_enqueue_failed", logging.WARNING, exc_info=True, queued_run=str(run_id))
+
+
+def requeue_lost_runs(now: datetime | None = None) -> int:
+    """Resends queued runs whose job isn't in Redis any more. Called from every worker's poll
+    loop; a run sent twice is still reconciled once (run_reconciliation claims it)."""
+    if not get_settings().redis_url:
+        return 0
+    cutoff = (now or datetime.now(UTC)) - timedelta(minutes=REQUEUE_AFTER_MINUTES)
+    engine()
+    with SessionLocal() as db:
+        ids = [str(i) for i in db.scalars(select(Run.id).where(
+            Run.status == "queued", Run.created_at < cutoff))]
+    if not ids:
+        return 0
+    conn = _redis()
+    lost = [i for i in ids if not job_in_flight(i, conn)]
+    for i in lost:
+        push(i, conn)
+    if lost:
+        logs.log("runs_requeued", logging.WARNING, count=len(lost))
+    return len(lost)
 
 
 def to_invoice(r: InvoiceRow) -> Invoice:
@@ -103,9 +155,15 @@ def run_reconciliation(run_id: str) -> None:
     started = time.perf_counter()
     engine()
     with SessionLocal() as db:
-        run = db.get(Run, uuid.UUID(run_id))
-        run.status, run.started_at = "running", datetime.now(UTC)
+        # Claim it: only a queued run starts, so a job delivered twice (a requeue that raced the
+        # original) does nothing the second time instead of writing a second set of results
+        claimed = db.execute(update(Run).where(Run.id == uuid.UUID(run_id), Run.status == "queued")
+                             .values(status="running", started_at=datetime.now(UTC))).rowcount
         db.commit()
+        if not claimed:
+            logs.log("run_skipped", reason="not queued")
+            return
+        run = db.get(Run, uuid.UUID(run_id))
         logs.log("run_started")
         try:
             rows = db.scalars(select(InvoiceRow).where(
@@ -154,10 +212,6 @@ QUEUED_LOST_AFTER_MINUTES = 120
 def reap_stuck_runs(now: datetime | None = None) -> int:
     """Marks runs failed when their worker died mid-job, so the UI stops polling and the CA can
     start a new run. Safe to call from every worker: it's one conditional UPDATE."""
-    from datetime import timedelta
-
-    from sqlalchemy import or_, update
-
     now = now or datetime.now(UTC)
     started_cutoff = now - timedelta(minutes=STUCK_AFTER_MINUTES)
     # Queued runs get far longer: in a filing-week spike they wait behind others, they aren't lost
