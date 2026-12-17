@@ -10,7 +10,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from api import logs, metrics, storage
+from api import jobs, logs, metrics, storage
 from api.db import SessionLocal, engine
 from api.routes import router
 from api.security import hash_password
@@ -57,6 +57,7 @@ async def lifespan(app: FastAPI):
     version = os.environ.get("APP_VERSION", "dev")
     logs.log("app_started", version=version)
     metrics.APP_INFO.labels(version=version).set(1)
+    metrics.register_queue_depth(jobs.QUEUE, lambda: get_settings().redis_url)
     engine()
     try:
         ensure_admin()

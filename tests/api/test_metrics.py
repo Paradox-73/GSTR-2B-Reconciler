@@ -49,11 +49,11 @@ def test_unknown_paths_are_one_series(client):
     assert value(text, "http_requests_total", route="unmatched", status="404") >= 2
 
 
-def test_run_metrics(client, auth):
+def client_with_uploads(client, auth, seed: int, name: str):
     from datagen.generate import BOOKS_MAPPING, generate
 
-    ds = generate(seed=21, n_invoices=20, n_suppliers=3)
-    cid = client.post(f"{V1}/clients", json={"name": "Metrics run", "gstin": ds.recipient_gstin},
+    ds = generate(seed=seed, n_invoices=20, n_suppliers=3)
+    cid = client.post(f"{V1}/clients", json={"name": name, "gstin": ds.recipient_gstin},
                       headers=auth).json()["id"]
     client.put(f"{V1}/clients/{cid}/mapping", json={"mapping": BOOKS_MAPPING}, headers=auth)
     buf = io.StringIO()
@@ -65,7 +65,11 @@ def test_run_metrics(client, auth):
         r = client.post(f"{V1}/clients/{cid}/uploads", headers=auth,
                         data={"kind": kind, "period": ds.period}, files={"file": (name, body)})
         assert r.status_code == 201, r.text
+    return cid, ds
 
+
+def test_run_metrics(client, auth):
+    cid, ds = client_with_uploads(client, auth, 21, "Metrics run")
     before = scrape(client)
     run = client.post(f"{V1}/clients/{cid}/runs", json={"period": ds.period}, headers=auth)
     run = client.get(f"{V1}/runs/{run.json()['id']}", headers=auth).json()
@@ -79,3 +83,41 @@ def test_run_metrics(client, auth):
     added = value(after, "reconcile_invoices_total") - value(before, "reconcile_invoices_total")
     assert added == sum(run["summary"]["counts"].values())
     assert value(after, "model_version_info", version=run["model_version"]) == 1
+
+
+def test_queue_wait_is_recorded_per_run(client, auth):
+    """#100: every run records how long it waited for a worker."""
+    cid, ds = client_with_uploads(client, auth, 22, "Metrics wait")
+    before = value(scrape(client), "reconcile_queue_wait_seconds_count")
+    run = client.post(f"{V1}/clients/{cid}/runs", json={"period": ds.period}, headers=auth)
+    assert client.get(f"{V1}/runs/{run.json()['id']}", headers=auth).json()["status"] == "done"
+    assert value(scrape(client), "reconcile_queue_wait_seconds_count") == before + 1
+
+
+def test_queue_depth_gauge(monkeypatch):
+    """#100: one LLEN per scrape; no sample (not a failed scrape) when Redis is down."""
+    import rq
+    from prometheus_client import CollectorRegistry, generate_latest
+
+    from api.metrics import QueueDepth
+
+    class FakeQueue:
+        def __init__(self, name, connection):
+            assert name == "reconcile"
+            self.count = 3
+
+    registry = CollectorRegistry()
+    registry.register(QueueDepth("reconcile", lambda: "redis://localhost:6390/0"))
+    monkeypatch.setattr(rq, "Queue", FakeQueue)
+    assert value(generate_latest(registry).decode(), "reconcile_queue_depth") == 3
+
+    def down(name, connection):
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(rq, "Queue", down)
+    text = generate_latest(registry).decode()
+    assert "reconcile_queue_depth " not in text
+
+    off = CollectorRegistry()
+    off.register(QueueDepth("reconcile", lambda: None))  # no Redis configured (dev, tests)
+    assert "reconcile_queue_depth" not in generate_latest(off).decode()

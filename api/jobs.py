@@ -89,6 +89,11 @@ def enqueue(run_id: uuid.UUID, background: BackgroundTasks) -> None:
         background.add_task(run_reconciliation, str(run_id))
 
 
+def as_utc(ts: datetime) -> datetime:
+    """SQLite gives naive datetimes back; they were written as UTC."""
+    return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
+
+
 def to_invoice(r: InvoiceRow) -> Invoice:
     return Invoice(id=r.ext_id, source=r.source, supplier_gstin=r.supplier_gstin,
                    supplier_name=r.supplier_name, inv_no_raw=r.inv_no_raw, inv_date=r.inv_date,
@@ -139,6 +144,9 @@ def run_reconciliation(run_id: str) -> None:
             db.commit()
     metrics.RUNS.labels(status="failed" if counts is None else "done").inc()
     metrics.RUN_SECONDS.observe(time.perf_counter() - started)
+    if run.started_at and run.created_at:
+        metrics.QUEUE_WAIT.observe(max(0.0, (as_utc(run.started_at)
+                                             - as_utc(run.created_at)).total_seconds()))
     for category, n in (counts or {}).items():
         metrics.INVOICES.labels(category=category).inc(n)
     if counts is not None:
