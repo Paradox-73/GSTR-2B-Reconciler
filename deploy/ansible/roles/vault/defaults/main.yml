@@ -25,9 +25,6 @@ vault_app_policies:
     path "secret/data/gstr2b/db" {
       capabilities = ["read"]
     }
-    path "transit/decrypt/uploads" {
-      capabilities = ["update"]
-    }
   trainer: |
     path "secret/data/gstr2b/db" {
       capabilities = ["read"]

@@ -76,10 +76,6 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          volumeMounts:
-            - name: uploads
-              mountPath: /data/uploads
-      volumes:
-        - name: uploads
-          persistentVolumeClaim:
-            claimName: uploads
+      # No uploads volume: the api parses files at upload time and the worker only reads the
+      # invoices table. The PVC is ReadWriteOnce, so mounting it here would pin every worker to
+      # the api's node and the HPA couldn't spread them (#98).
