@@ -28,7 +28,8 @@ def poll(stop: threading.Event) -> None:
         jobs.models.refresh()
         try:
             jobs.reap_stuck_runs()
-        except Exception:  # a DB blip must not kill the poller thread
+            jobs.requeue_lost_runs()  # queued runs Redis lost (restart, or down at "run")
+        except Exception:  # a DB or Redis blip must not kill the poller thread
             logs.log("reap_failed", 30, exc_info=True)
         if stop.wait(POLL_SECONDS):
             return

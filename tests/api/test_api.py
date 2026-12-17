@@ -191,6 +191,78 @@ def test_stuck_runs_get_reaped(client, auth, app):
         assert db.get(Run, done.id).status == "done"
 
 
+
+def _queued_copy(db, done, **kw):
+    from api.tables import Run
+
+    r = Run(client_id=done.client_id, period=done.period, status="queued",
+            books_upload_id=done.books_upload_id, gstr2b_upload_id=done.gstr2b_upload_id, **kw)
+    db.add(r)
+    db.commit()
+    return r.id
+
+
+def test_run_delivered_twice_is_reconciled_once(client, auth):
+    """#96: a requeue that races the original job must not write a second set of results."""
+    from sqlalchemy import func, select
+
+    from api import jobs
+    from api.db import SessionLocal
+    from api.tables import MatchResult, Run
+
+    with SessionLocal() as db:
+        done = db.query(Run).filter(Run.status == "done").first()
+        run_id = _queued_copy(db, done)
+    jobs.run_reconciliation(str(run_id))
+    jobs.run_reconciliation(str(run_id))
+    with SessionLocal() as db:
+        run = db.get(Run, run_id)
+        n = db.scalar(select(func.count()).where(MatchResult.run_id == run_id))
+    assert run.status == "done" and n == sum(run.summary["counts"].values())
+
+
+def test_redis_down_at_run_is_still_202_and_stays_queued(client, auth, monkeypatch):
+    """#96: the run is saved, so a failed push must not be a 500 that leaves a zombie run."""
+    import redis
+
+    from api import jobs
+    from api.settings import get_settings
+
+    def down(*a, **k):
+        raise redis.exceptions.ConnectionError("Connection refused")
+
+    monkeypatch.setattr(get_settings(), "redis_url", "redis://localhost:6390/0")
+    monkeypatch.setattr(jobs, "push", down)
+    cid = next(c["id"] for c in client.get(f"{V1}/clients", headers=auth).json()
+               if c["name"] == "Acme")
+    r = client.post(f"{V1}/clients/{cid}/runs", json={"period": "2025-04"}, headers=auth)
+    assert r.status_code == 202, r.text
+    assert client.get(f"{V1}/runs/{r.json()['id']}", headers=auth).json()["status"] == "queued"
+
+
+def test_lost_queued_runs_are_resent(client, auth, monkeypatch):
+    """#96: redis restarted (no volume) -> queued jobs gone -> the worker's sweep resends them."""
+    from datetime import UTC, datetime, timedelta
+
+    from api import jobs
+    from api.db import SessionLocal
+    from api.settings import get_settings
+    from api.tables import Run
+
+    old = datetime.now(UTC) - timedelta(minutes=10)
+    with SessionLocal() as db:
+        db.query(Run).filter(Run.status == "queued").update({"status": "failed"})
+        done = db.query(Run).filter(Run.status == "done").first()
+        lost, waiting, fresh = (_queued_copy(db, done, created_at=old),
+                                _queued_copy(db, done, created_at=old), _queued_copy(db, done))
+    sent = []
+    monkeypatch.setattr(get_settings(), "redis_url", "redis://localhost:6390/0")
+    monkeypatch.setattr(jobs, "job_in_flight", lambda rid, conn: rid == str(waiting))
+    monkeypatch.setattr(jobs, "push", lambda rid, conn=None: sent.append(rid))
+    assert jobs.requeue_lost_runs() == 1
+    assert sent == [str(lost)]  # not the one still in redis, not the one just created
+    assert str(fresh) not in sent
+
 def test_get_client_uploads_and_remap(client, auth, tmp_path):
     import pandas as pd
 
