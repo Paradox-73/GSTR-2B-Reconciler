@@ -163,6 +163,9 @@ def test_vendor_notes_and_export(client, auth):
     assert wb.sheetnames == ["Summary", "Results"]
     total = client.get(f"{V1}/runs/{run_id}", headers=auth).json()["summary"]["counts"]
     assert wb["Results"].max_row - 1 == sum(total.values())
+    # header row frozen, filter over every column and row (#94 moved to write-only mode)
+    assert wb["Results"].freeze_panes == "A2"
+    assert wb["Results"].auto_filter.ref == f"A1:W{wb['Results'].max_row}"
 
 
 def test_stuck_runs_get_reaped(client, auth, app):
